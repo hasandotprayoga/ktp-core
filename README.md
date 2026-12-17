@@ -7,9 +7,9 @@ Self-hosted extraction of Indonesian KTP (e-KTP) data from a photo: NIK, name, p
 ## Pipeline
 
 1. **Rectify** (`rectify`): find the card's four corners and warp it flat to the ID-1 aspect ratio.
-2. **OCR**: no per-line angle classifier (it rotated the NIK row 180° and swapped 6/9); an upside-down card is retried rotated as a whole. [RapidOCR](https://github.com/RapidAI/RapidOCR), which runs PaddleOCR detection (DBNet) and recognition models in ONNX Runtime (Apache-2.0).
-3. **Fields**: group text boxes into rows, fuzzy-match the printed labels (`NIK`, `Nama`, `Tempat/Tgl Lahir`, …), ignore the photo column, fix common OCR digit confusions (O→0, I→1, B→8, …) and snap enumerations (gender, religion, marital status, blood type) to valid values. A single-letter blood type that the detector misses is read again from a crop next to its label. The photo column is located from the header centre and label column, so it is excluded even when the card could not be rectified.
-4. **NIK cross-checks**: 16 digits; province code exists and matches the card header; the birth-date segment (day + 40 for women) matches the printed date of birth and gender.
+2. **OCR**: a low-resolution card (text under 20 px tall) is cropped around the detected text and upscaled before a second pass. No per-line angle classifier (it rotated the NIK row 180° and swapped 6/9); an upside-down card is retried rotated as a whole. [RapidOCR](https://github.com/RapidAI/RapidOCR), which runs PaddleOCR detection (DBNet) and recognition models in ONNX Runtime (Apache-2.0).
+3. **Fields**: group text boxes into rows, fuzzy-match the printed labels (`NIK`, `Nama`, `Tempat/Tgl Lahir`, …), ignore the photo column, fix common OCR digit confusions (O→0, I→1, B→8, …) and snap enumerations (gender, religion, marital status, blood type) to valid values. A single-letter blood type that the detector misses is read again from a crop next to its label. The photo column is located from the header centre and label column, so it is excluded even when the card could not be rectified. A label too blurred to read is assigned by its fixed position in the label order. Occupation is snapped to the common Dukcapil values only for near-exact misreads.
+4. **NIK cross-checks**: 16 digits; province code exists and matches the card header; the birth-date segment (day + 40 for women) matches the printed date of birth and gender. An unreadable date of birth is filled from the NIK and reported in `issues`.
 
 ## Usage
 
@@ -34,9 +34,13 @@ Real KTP photos are personal data. Only use cards whose owners agreed, keep them
 | Set | Cards | Field accuracy | Median time |
 |---|---|---|---|
 | Synthetic SPECIMEN (flat + simulated phone photo) | 4 | 68/68 (100%) | ~0.58 s (Apple M2, CPU) |
-| Real card, hand-held photo with occluded corners (published news photo) | 1 | 17/17 (100%) | ~0.67 s |
+| Real cards from published news photos | 2 | 29/34 (85%) | ~0.77 s |
+| · hand-held, corners occluded, card ~560 px wide | 1 | 17/17 | ~0.58 s |
+| · hand-held, card only ~280 px wide in a 750 px JPEG | 1 | 12/17 | ~0.97 s |
 
-Synthetic cards are far easier than real ones (no guilloche background, hologram, glare or wear). One real card says little: more real cards are needed before these numbers mean anything.
+On the 280 px card the letters are about 6 px tall: NIK, dates, RT/RW and enumerations are read, but names and addresses come out garbled. That is the resolution limit of the photo, not something to tune for; an app should ask the user to retake the photo when the card is that small.
+
+Synthetic cards are far easier than real ones (no guilloche background, hologram, glare or wear). Two real cards say little: more real cards are needed before these numbers mean anything.
 
 ## Out of scope
 

@@ -40,6 +40,17 @@ ENUMS = {
     "kewarganegaraan": ["WNI", "WNA"],
 }
 
+# Common Dukcapil occupation values. Free text also occurs, so only near-exact OCR misreads are snapped.
+PEKERJAAN = ["BELUM/TIDAK BEKERJA", "MENGURUS RUMAH TANGGA", "PELAJAR/MAHASISWA", "PENSIUNAN",
+             "PEGAWAI NEGERI SIPIL", "TENTARA NASIONAL INDONESIA", "KEPOLISIAN RI", "PERDAGANGAN",
+             "PETANI/PEKEBUN", "PETERNAK", "NELAYAN/PERIKANAN", "INDUSTRI", "KONSTRUKSI", "TRANSPORTASI",
+             "KARYAWAN SWASTA", "KARYAWAN BUMN", "KARYAWAN BUMD", "KARYAWAN HONORER", "BURUH HARIAN LEPAS",
+             "BURUH TANI/PERKEBUNAN", "BURUH NELAYAN/PERIKANAN", "BURUH PETERNAKAN", "PEMBANTU RUMAH TANGGA",
+             "WIRASWASTA", "GURU", "DOSEN", "DOKTER", "BIDAN", "PERAWAT", "APOTEKER", "SOPIR", "PEDAGANG",
+             "PERANGKAT DESA", "KEPALA DESA", "PENDETA", "USTADZ/MUBALIGH", "WARTAWAN", "SENIMAN",
+             "TUKANG BATU", "TUKANG KAYU", "TUKANG JAHIT", "MEKANIK", "PENATA RAMBUT", "PELAUT", "PILOT",
+             "ARSITEK", "AKUNTAN", "KONSULTAN", "NOTARIS", "PENGACARA", "PENELITI", "LAINNYA"]
+
 # Province codes (first 2 NIK digits), Kemendagri.
 PROVINCES = {
     "11": "ACEH", "12": "SUMATERA UTARA", "13": "SUMATERA BARAT", "14": "RIAU", "15": "JAMBI",
@@ -201,37 +212,73 @@ def fix_nik(raw: str) -> str:
     return re.sub(r"\D", "", raw.replace(" ", "").translate(DIGIT_FIX))
 
 
+ORDER = ["nik", "nama", "ttl", "jenis_kelamin", "alamat", "rt_rw", "kel_desa", "kecamatan", "agama",
+         "status_perkawinan", "pekerjaan", "kewarganegaraan", "berlaku_hingga"]
+
+
+def _columns(rows: list[list[Box]], photo_x: float) -> tuple[float, float]:
+    """(left edge of the label column, x where values start). Values sit after the colon at a fixed x."""
+    starts = [r[0].x0 for r in rows if r and r[0].x0 < photo_x]
+    left = min(starts) if starts else 0.0
+    vals = sorted(b.x0 for r in rows for b in r[1:] if b.x0 < photo_x)
+    value_x = vals[len(vals) // 2] if vals else photo_x
+    return left, value_x
+
+
+def _split_at(row: list[Box], x: float, left_x: float) -> tuple[str, str]:
+    """Text left / right of x. A box spanning x (label and value merged) is split by estimated char position."""
+    lab, val = [], []
+    for b in row:
+        if b.x1 <= x:
+            lab.append(b.text)
+        elif b.x0 >= x - 0.15 * (x - left_x):  # value box that starts at the colon
+            val.append(b.text)
+        else:
+            cut = round(len(b.text) * (x - b.x0) / max(b.x1 - b.x0, 1))
+            lab.append(b.text[:cut])
+            val.append(b.text[cut:])
+    return " ".join(lab).strip(), " ".join(val).strip()
+
+
 def extract_fields(rows: list[list[Box]], photo_x: float) -> tuple[dict, dict, dict]:
     fields: dict[str, str] = {}
     conf: dict[str, float] = {}
     header: dict[str, str] = {}
     pending: str | None = None  # label found with no value on the same row (value wrapped to next row)
+    last: str | None = None  # last label seen, for assigning unreadable labels by their fixed order
+    rows = [[b for b in row if b.x0 < photo_x] for row in rows]  # ignore photo, place/date of issue
+    rows = [r for r in rows if r]
+    left_x, value_x = _columns(rows, photo_x)
+    indent = 0.4 * (value_x - left_x)  # RT/RW, Kel/Desa, Kecamatan are indented but still well left of values
     for row in rows:
-        # Ignore the right column (photo, place/date of issue).
-        left = [b for b in row if b.x0 < photo_x]
-        if not left:
-            continue
-        text = " ".join(b.text for b in left)
-        score = min(b.score for b in left)
+        text = " ".join(b.text for b in row)
+        score = min(b.score for b in row)
         up = text.upper()
         if up.startswith("PROVINSI"):
             header["provinsi"] = up.removeprefix("PROVINSI").strip()
             continue
-        if re.match(r"^(KABUPATEN|KOTA|JAKARTA)", up):
+        if re.match(r"^(KABUPATEN|KOTA|JAKARTA)", up) and last is None:
             header["kabupaten_kota"] = up.strip()
             continue
         key, used, sim = _label_match(text)
-        if key is None:
+        if key is not None:
+            rest = _strip_colon(text[used:])
+        elif last is not None and row[0].x0 < left_x + indent and last != ORDER[-1]:
+            # Label too blurred to read, but it is in the label column: it must be the next one in order.
+            key, sim = ORDER[ORDER.index(last) + 1], 0.5
+            rest = _strip_colon(_split_at(row, value_x, left_x)[1])
+        else:
             if pending and text.strip():
                 fields[pending], conf[pending] = _strip_colon(text), score
                 pending = None
             elif fields.get("alamat") and "rt_rw" not in fields and not re.search(r"\d{3}\s*/\s*\d{3}", text):
                 fields["alamat"] += " " + text.strip()  # multi-line address
             continue
-        rest = _strip_colon(text[used:])
+        if key in ORDER:
+            last = key
         # "Jenis Kelamin : PEREMPUAN Gol. Darah : O" sits on one row
         if key == "jenis_kelamin":
-            m = re.search(r"(?i)\bgol\.?\s*darah\b\s*[:;]?\s*(\S*)", rest)
+            m = re.search(r"(?i)\bgo[lk]\.?\s*d\S*\s*[:;]?\s*(\S*)", rest)
             if m:
                 fields["gol_darah"], conf["gol_darah"] = m.group(1) or "-", score
                 rest = rest[:m.start()].strip()
@@ -250,6 +297,8 @@ def normalize(fields: dict) -> dict:
     for key, choices in ENUMS.items():
         if f.get(key):
             f[key] = snap(f[key], choices)
+    if f.get("pekerjaan"):
+        f["pekerjaan"] = snap(f["pekerjaan"], PEKERJAAN, 0.85)
     if f.get("rt_rw"):
         d = re.sub(r"\D", "", f["rt_rw"].translate(DIGIT_FIX))
         f["rt_rw"] = f"{d[:3]}/{d[3:6]}" if len(d) >= 6 else f["rt_rw"]
@@ -269,6 +318,27 @@ def normalize(fields: dict) -> dict:
 
 
 # ---------------------------------------------------------------- NIK checks
+
+def fill_from_nik(f: dict) -> list[str]:
+    """When a printed value is unreadable but the NIK passes its checks, the NIK itself encodes it."""
+    nik = f.get("nik") or ""
+    if len(nik) != 16 or nik[:2] not in PROVINCES:
+        return []
+    notes = []
+    dd, mm, yy = int(nik[6:8]), nik[8:10], nik[10:12]
+    day = dd - 40 if dd > 40 else dd
+    if not (1 <= day <= 31 and 1 <= int(mm) <= 12):
+        return []
+    tgl = f.get("tanggal_lahir") or ""
+    if not re.fullmatch(r"\d{2}-\d{2}-(19|20)\d{2}", tgl):
+        century = "19" if re.search(r"-1\d*$", tgl) or not tgl else "20"
+        f["tanggal_lahir"] = f"{day:02d}-{mm}-{century}{yy}"
+        notes.append("tanggal_lahir unreadable, taken from NIK")
+    prov = PROVINCES[nik[:2]]
+    if f.get("provinsi") and _norm(f["provinsi"]) == _norm(prov):
+        f["provinsi"] = prov  # restore spaces lost by OCR ("DKIJAKARTA")
+    return notes
+
 
 def check_nik(f: dict, header: dict) -> list[str]:
     issues = []
@@ -330,6 +400,24 @@ def engine() -> RapidOCR:
     return _ENGINE
 
 
+def zoom_small_card(img: np.ndarray, boxes: list[Box]) -> np.ndarray | None:
+    """Low-resolution photos (card only a few hundred px wide) have text ~6 px tall, below what the detector
+    reads well. Crop around the text that was found and upscale so lines are ~30 px tall."""
+    if len(boxes) < 3:
+        return None
+    hs = sorted(b.h for b in boxes)
+    med = hs[len(hs) // 2]
+    if med >= 20:
+        return None
+    x0, y0 = min(b.x0 for b in boxes), min(b.y0 for b in boxes)
+    x1, y1 = max(b.x1 for b in boxes), max(b.y1 for b in boxes)
+    mx, my = 0.15 * (x1 - x0), 0.25 * (y1 - y0)
+    H, W = img.shape[:2]
+    crop = img[int(max(0, y0 - my)):int(min(H, y1 + my)), int(max(0, x0 - mx)):int(min(W, x1 + mx))]
+    f = min(4.0, 40 / max(med, 1))
+    return cv2.resize(crop, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
+
+
 def read_ktp(path: str) -> Result:
     r = Result()
     t0 = time.perf_counter()
@@ -344,13 +432,28 @@ def read_ktp(path: str) -> Result:
         boxes2 = ocr_boxes(engine(), flipped)
         if _label_count(boxes2) > _label_count(boxes):
             card, boxes = flipped, boxes2
+    if not r.rectified:
+        zoomed = zoom_small_card(card, boxes)
+        if zoomed is not None:
+            zboxes = ocr_boxes(engine(), zoomed)
+            if _label_count(zboxes) > _label_count(boxes):
+                card, boxes = zoomed, zboxes
     t2 = time.perf_counter()
-    raw, conf, header = extract_fields(group_rows(boxes), photo_column_x(boxes, card.shape[1]))
+    px = photo_column_x(boxes, card.shape[1])
+    # Drop the photo column before grouping: its tall boxes would merge neighbouring rows.
+    # The place of issue under the photo repeats the header's city name; drop it even if it reaches left of px.
+    top = sorted(boxes, key=lambda b: b.y0)[:3]
+    issue_place = [b for b in boxes if b not in top and b.y0 > top[-1].y1 and any(
+        difflib.SequenceMatcher(None, _norm(b.text), _norm(t.text)).ratio() > 0.85 and len(_norm(t.text)) > 4
+        and not _norm(t.text).startswith("PROVINSI") for t in top)]
+    keep = [b for b in boxes if b.x0 < px and b not in issue_place]
+    raw, conf, header = extract_fields(group_rows(keep), px)
     if not raw.get("gol_darah") or raw["gol_darah"] in ("-", ":"):
         raw["gol_darah"] = read_blood_type(card, boxes) or raw.get("gol_darah") or "-"
     r.fields = {**header, **normalize(raw)}
     r.confidence = {k: round(v, 3) for k, v in conf.items()}
     r.issues = check_nik(r.fields, header)
+    r.issues += fill_from_nik(r.fields)
     missing = [k for k in ("nik", "nama", "ttl", "jenis_kelamin", "alamat") if not r.fields.get(k)]
     r.issues += [f"field not found: {k}" for k in missing]
     r.timing_ms = {"rectify": round((t1 - t0) * 1e3, 1), "ocr": round((t2 - t1) * 1e3, 1),
