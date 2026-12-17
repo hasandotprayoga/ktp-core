@@ -1,0 +1,10 @@
+# Real KTP photos and their labels are personal data: never commit them.
+samples/
+*.jpg
+*.jpeg
+*.png
+*.heic
+!docs/**/*.png
+.venv/
+__pycache__/
+out/
