@@ -438,6 +438,7 @@ def read_ktp(path: str) -> Result:
             zboxes = ocr_boxes(engine(), zoomed)
             if _label_count(zboxes) > _label_count(boxes):
                 card, boxes = zoomed, zboxes
+                r.issues.append("card is very small in the photo: names and addresses may be misread, retake closer")
     t2 = time.perf_counter()
     px = photo_column_x(boxes, card.shape[1])
     # Drop the photo column before grouping: its tall boxes would merge neighbouring rows.
@@ -452,7 +453,7 @@ def read_ktp(path: str) -> Result:
         raw["gol_darah"] = read_blood_type(card, boxes) or raw.get("gol_darah") or "-"
     r.fields = {**header, **normalize(raw)}
     r.confidence = {k: round(v, 3) for k, v in conf.items()}
-    r.issues = check_nik(r.fields, header)
+    r.issues += check_nik(r.fields, header)
     r.issues += fill_from_nik(r.fields)
     missing = [k for k in ("nik", "nama", "ttl", "jenis_kelamin", "alamat") if not r.fields.get(k)]
     r.issues += [f"field not found: {k}" for k in missing]
