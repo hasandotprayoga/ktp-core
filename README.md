@@ -105,7 +105,8 @@ Real KTP photos are personal data. Only use cards whose owners agreed, keep them
 | Set | Cards | Rust | Python PoC |
 |---|---|---|---|
 | Synthetic SPECIMEN (flat + simulated phone photo) | 4 | 68/68 (100%) | 68/68 (100%) |
-| Real cards from published photos | 3 | 48/51 (94%) | 48/51 (94%) |
+| Real cards | 4 | 65/68 (96%) | 65/68 (96%) |
+| · photo filling the frame, ~1500 px, grayscale, strong guilloche | 1 | 17/17 | 17/17 |
 | · flat scan, ~1000 px wide | 1 | 17/17 | 17/17 |
 | · hand-held, corners occluded, card ~560 px wide | 1 | 17/17 | 17/17 |
 | · hand-held, card only ~280 px wide in a 750 px JPEG | 1 | 14/17 | 14/17 |
@@ -122,7 +123,7 @@ The first card of a new image size costs ~80 ms more: tract compiles the detecto
 
 On the 280 px card the letters are about 6 px tall: NIK, dates, RT/RW and enumerations are read, but names and addresses come out garbled. That is the resolution limit of the photo, not something to tune for; an app should ask the user to retake the photo when the card is that small.
 
-Synthetic cards are far easier than real ones (no guilloche background, hologram, glare or wear). Three real cards say little: more real cards are needed before these numbers mean anything.
+Synthetic cards are far easier than real ones (no guilloche background, hologram, glare or wear). Four real cards say little: more real cards are needed before these numbers mean anything.
 
 ## Out of scope
 
