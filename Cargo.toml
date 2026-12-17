@@ -2,13 +2,14 @@
 name = "ktpcore"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.95"
 description = "Read Indonesian ID cards (KTP) offline in pure Rust: PaddleOCR models on tract, field extraction and NIK cross-checks. Models are not included."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/hasandotprayoga/ktp-core"
 readme = "README.md"
 keywords = ["ocr", "ktp", "indonesia", "id-card", "paddleocr"]
 categories = ["computer-vision"]
-exclude = ["models/", "*.onnx", ".github/", "poc/", "samples/", "out/", "uv.lock", "pyproject.toml"]
+exclude = ["tests/", "models/", "*.onnx", ".github/", "poc/", "samples/", "out/", "uv.lock", "pyproject.toml"]
 
 [lib]
 name = "ktpcore"

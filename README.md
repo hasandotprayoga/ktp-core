@@ -1,5 +1,7 @@
 # ktp-core
 
+[![CI](https://github.com/hasandotprayoga/ktp-core/actions/workflows/ci.yml/badge.svg)](https://github.com/hasandotprayoga/ktp-core/actions/workflows/ci.yml)
+
 Read Indonesian ID cards (KTP / e-KTP) from a photo, offline, in **pure Rust**: NIK, name, place/date of birth, gender, blood type, address, RT/RW, village, district, religion, marital status, occupation, citizenship, validity, province and regency/city. PaddleOCR models run on [`tract`](https://github.com/sonos/tract): no ONNX Runtime, no OpenCV, no Python, no cloud API. The image never leaves the machine.
 
 > **Status: early (0.x).** Tested on synthetic cards and a handful of real ones (see [Results](#results)). The API may still change.
@@ -60,9 +62,27 @@ println!("{} {:?}", ktp.fields["nik"], ktp.issues);
 4. **NIK cross-checks**: 16 digits; province code exists and matches the card header; the birth-date segment (day + 40 for women) matches the printed date of birth and gender. An unreadable date of birth is filled from the NIK and reported in `issues`.
 5. **Area names**: kecamatan and kel/desa are matched against the official Kepmendagri names (`data/`) of the NIK's kabupaten/kota and the one in the card header; place of birth against kabupaten/kota names. A value is only corrected when it is already close (`MANPANG` → `MAMPANG`). NIK codes reflect where the NIK was first issued and areas get split or renamed (code 21.05.04 is now `SIANTAN SELATAN`, the 2017 card says `SIANTAN`), so printed names are never replaced by what a code means today.
 
+## Privacy
+
+A KTP holds personal data (Indonesia's UU PDP, Law No. 27/2022). ktp-core is built so that data stays where you put it:
+
+- The library makes no network calls, writes no files and logs nothing: the image and the fields only live in memory, in your process. The models are downloaded once, by the script, never at run time.
+- No real card is in this repository. Tests and examples use synthetic cards printed `SPECIMEN` with made-up names and NIKs (`tests/fixtures/`, made by `poc/make_specimen.py`).
+- Photos of real cards used to measure accuracy are kept out of git (`samples/` is ignored) and are not published.
+
+What happens to the result is up to your application: ask for consent, keep only the fields you need, and do not log full NIKs.
+
+## Tests
+
+```sh
+cargo test --release      # unit tests; plus the end-to-end SPECIMEN test when ./models exists
+```
+
+CI downloads the models and runs everything on Linux and macOS, with `cargo fmt` and `clippy -D warnings`.
+
 ## Python proof of concept
 
-`poc/` is the Python version (RapidOCR on ONNX Runtime + OpenCV) the Rust crate was ported from. It is kept as a reference and to make synthetic test cards:
+`poc/` is the Python version (RapidOCR on ONNX Runtime + OpenCV) the Rust crate was ported from. **It is frozen**: new work goes into the Rust crate, and the PoC is not kept in sync beyond what it has now. It stays as a reference and to make synthetic test cards (fonts from macOS):
 
 ```sh
 uv sync

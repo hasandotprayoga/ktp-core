@@ -11,3 +11,4 @@ out/
 models/
 *.onnx
 target/
+!tests/fixtures/*.jpg
