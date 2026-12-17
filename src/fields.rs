@@ -747,4 +747,102 @@ mod tests {
         assert_eq!(f["kecamatan"], "MAMPANG PRAPATAN");
         assert_eq!(f["tempat_lahir"], "JAKARTA");
     }
+
+    #[test]
+    fn normalize_fixes_ocr_noise() {
+        let f = normalize(&fields(&[
+            ("nik", "317406I2O385OO11"),
+            ("ttl", "JAKARTA, 12-O3-1985"),
+            ("rt_rw", "O11 / OO2"),
+            ("jenis_kelamin", "LAKI-LAK1"),
+            ("agama", "ISLAN"),
+            ("status_perkawinan", "BELUM KAWN"),
+            ("pekerjaan", "OARYAWAN SWASTA"),
+            ("kewarganegaraan", "N WN"),
+            ("berlaku_hingga", "SEUMUR HOUP"),
+            ("alamat", "jl.  contoh   no. 12"),
+        ]));
+        assert_eq!(f["nik"], "3174061203850011");
+        assert_eq!(f["tempat_lahir"], "JAKARTA");
+        assert_eq!(f["tanggal_lahir"], "12-03-1985");
+        assert_eq!(f["rt_rw"], "011/002");
+        assert_eq!(f["jenis_kelamin"], "LAKI-LAKI");
+        assert_eq!(f["agama"], "ISLAM");
+        assert_eq!(f["status_perkawinan"], "BELUM KAWIN");
+        assert_eq!(f["pekerjaan"], "KARYAWAN SWASTA");
+        assert_eq!(f["kewarganegaraan"], "WNI");
+        assert_eq!(f["berlaku_hingga"], "SEUMUR HIDUP");
+        assert_eq!(f["alamat"], "JL. CONTOH NO. 12");
+    }
+
+    #[test]
+    fn normalize_keeps_free_text_and_dates() {
+        let f = normalize(&fields(&[
+            ("pekerjaan", "PENULIS LEPAS"),
+            ("agama", "CAM"),
+            ("berlaku_hingga", "21-12-2O16"),
+        ]));
+        assert_eq!(f["pekerjaan"], "PENULIS LEPAS"); // not a known value: left as read
+        assert_eq!(f["agama"], "CAM"); // too far from any religion to guess
+        assert_eq!(f["berlaku_hingga"], "21-12-2016");
+    }
+
+    #[test]
+    fn birth_date_is_filled_from_nik() {
+        // Women: day + 40. 51-07-95 -> 11-07-1995.
+        let mut f = fields(&[
+            ("nik", "3174095107950002"),
+            ("tanggal_lahir", ""),
+            ("provinsi", "DKIJAKARTA"),
+        ]);
+        let notes = fill_from_nik(&mut f);
+        assert_eq!(f["tanggal_lahir"], "11-07-1995");
+        assert_eq!(f["provinsi"], "DKI JAKARTA");
+        assert_eq!(notes.len(), 1);
+
+        // A readable date is never replaced, even when it disagrees (check_nik reports that).
+        let mut f = fields(&[("nik", "3174095107950002"), ("tanggal_lahir", "12-07-1995")]);
+        assert!(fill_from_nik(&mut f).is_empty());
+        assert_eq!(f["tanggal_lahir"], "12-07-1995");
+
+        // A misread year that still starts with 20 keeps the 2000s.
+        let mut f = fields(&[("nik", "3174091203050001"), ("tanggal_lahir", "12-03-20O")]);
+        fill_from_nik(&mut f);
+        assert_eq!(f["tanggal_lahir"], "12-03-2005");
+    }
+
+    fn tb(text: &str, x0: f32, y0: f32, x1: f32) -> TextBox {
+        TextBox {
+            text: text.into(),
+            score: 0.95,
+            x0,
+            y0,
+            x1,
+            y1: y0 + 30.0,
+        }
+    }
+
+    #[test]
+    fn rows_map_to_fields_and_unreadable_labels_go_by_order() {
+        let boxes = vec![
+            tb("PROVINSI JAWA BARAT", 400.0, 20.0, 880.0),
+            tb("KOTA TASIKMALAYA", 450.0, 65.0, 830.0),
+            tb("NIK", 50.0, 140.0, 110.0),
+            tb(": 3278014507920003", 330.0, 140.0, 760.0),
+            tb("Nama", 50.0, 190.0, 140.0),
+            tb(":SITI CONTOH LESTARI", 330.0, 190.0, 700.0),
+            tb("T#mp@?/Tg1 L#h1r", 50.0, 230.0, 300.0), // label too blurred to match
+            tb(": TASIKMALAYA, 05-07-1992", 330.0, 230.0, 760.0),
+            tb("Jenis Kelamin", 50.0, 270.0, 260.0),
+            tb(": PEREMPUAN", 330.0, 270.0, 520.0),
+        ];
+        let px = photo_column_x(&boxes, 1280.0);
+        assert!(px > 900.0 && px < 1000.0, "{px}");
+        let ex = extract_fields(&group_rows(&boxes), px);
+        assert_eq!(ex.header["provinsi"], "JAWA BARAT");
+        assert_eq!(ex.fields["nik"], "3278014507920003");
+        assert_eq!(ex.fields["nama"], "SITI CONTOH LESTARI");
+        assert_eq!(ex.fields["ttl"], "TASIKMALAYA, 05-07-1992");
+        assert_eq!(ex.fields["jenis_kelamin"], "PEREMPUAN");
+    }
 }

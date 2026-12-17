@@ -8,12 +8,12 @@
 //! # Ok::<(), ktpcore::KtpError>(())
 //! ```
 
-pub mod difflib;
+mod difflib;
 mod error;
-pub mod fields;
-pub mod imgops;
-pub mod ocr;
-pub mod wilayah;
+mod fields;
+mod imgops;
+mod ocr;
+mod wilayah;
 
 use std::path::Path;
 use std::time::Instant;
@@ -25,15 +25,15 @@ use serde::Serialize;
 pub use error::KtpError;
 pub use fields::Fields;
 use imgops::{Interp, Rgb};
-pub use ocr::{Ocr, TextBox};
+use ocr::Ocr;
+pub use ocr::{DET_MODEL, REC_MODEL, TextBox};
 
 /// Card size after rectification (ID-1 aspect ratio, 85.60 x 53.98 mm).
-pub const CARD_W: usize = 1280;
-pub const CARD_H: usize = 807;
+const CARD_W: usize = 1280;
+const CARD_H: usize = 807;
 
 /// Extraction result. `fields` keeps the card's order; `issues` lists failed cross-checks and warnings.
-#[derive(Debug, Serialize)]
-/// What was read from one card.
+#[derive(Debug, Clone, Serialize)]
 pub struct Ktp {
     /// Field name (`nik`, `nama`, `tanggal_lahir`, ...) to value; empty or missing when not found.
     pub fields: Fields,
@@ -66,9 +66,11 @@ impl Reader {
         })
     }
 
-    /// The raw OCR engine, for reading other documents line by line.
-    pub fn ocr(&self) -> &Ocr {
-        &self.ocr
+    /// Raw OCR lines of the card, after rectification, in rectified-card pixels. Useful to debug a
+    /// card whose fields come out wrong, or to read other documents.
+    pub fn lines(&self, bytes: &[u8]) -> Result<Vec<TextBox>, KtpError> {
+        let (card, _) = rectify(&decode(bytes)?);
+        self.ocr.read(&card)
     }
 
     pub fn read_path(&self, path: impl AsRef<Path>) -> Result<Ktp, KtpError> {
@@ -242,7 +244,7 @@ fn order_corners(pts: &[[f32; 2]]) -> [[f32; 2]; 4] {
 }
 
 /// Find the card's 4 corners and warp it flat. Returns the input unchanged if no card-shaped quad is found.
-pub fn rectify(img: &Rgb) -> (Rgb, bool) {
+fn rectify(img: &Rgb) -> (Rgb, bool) {
     let scale = 800.0 / img.h.max(img.w) as f32;
     let small = if scale < 1.0 {
         imgops::resize(

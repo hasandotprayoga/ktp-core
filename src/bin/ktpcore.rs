@@ -53,15 +53,17 @@ fn main() -> ExitCode {
     if args[0] == "boxes" {
         // Raw OCR lines of the (rectified) card, for debugging.
         for p in &args[1..] {
-            let img = match image::open(p) {
-                Ok(i) => i.into_rgb8(),
+            let lines = std::fs::read(p)
+                .map_err(|e| ktpcore::KtpError::Image(e.to_string()))
+                .and_then(|b| reader.lines(&b));
+            let lines = match lines {
+                Ok(l) => l,
                 Err(e) => {
                     eprintln!("{p}: {e}");
                     return ExitCode::FAILURE;
                 }
             };
-            let (card, _) = ktpcore::rectify(&ktpcore::imgops::Rgb::from_image(img));
-            for b in reader.ocr().read(&card).unwrap_or_default() {
+            for b in lines {
                 println!(
                     "{:.0} {:.0} {:.0} {:.0} {:.2} {}",
                     b.x0, b.y0, b.x1, b.y1, b.score, b.text
