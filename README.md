@@ -1,22 +1,72 @@
-# ktp-core (PoC)
+# ktp-core
 
-Self-hosted extraction of Indonesian KTP (e-KTP) data from a photo: NIK, name, place/date of birth, gender, blood type, address, RT/RW, village, district, religion, marital status, occupation, citizenship, validity, province and regency/city. No cloud API: the image never leaves the machine.
+Read Indonesian ID cards (KTP / e-KTP) from a photo, offline, in **pure Rust**: NIK, name, place/date of birth, gender, blood type, address, RT/RW, village, district, religion, marital status, occupation, citizenship, validity, province and regency/city. PaddleOCR models run on [`tract`](https://github.com/sonos/tract): no ONNX Runtime, no OpenCV, no Python, no cloud API. The image never leaves the machine.
 
-**Status: Python proof of concept.** The goal is to measure field accuracy on real cards before porting to Rust in the style of [face-core](https://github.com/hasandotprayoga/face-core).
+> **Status: early (0.x).** Tested on synthetic cards and a handful of real ones (see [Results](#results)). The API may still change.
+
+## 1. Get the models
+
+ktp-core needs two ONNX files (~31 MB) that it does not ship: PaddleOCR PP-OCRv6 det/rec small, Apache-2.0. See [MODELS.md](MODELS.md).
+
+```sh
+sh scripts/download_models.sh            # into ./models, SHA-256 checked against scripts/models.lock
+```
+
+## 2. Use it
+
+### Command line
+
+```sh
+cargo build --release
+./target/release/ktpcore photo.jpg       # JSON on stdout; --models DIR or KTPCORE_MODEL_DIR (default ./models)
+./target/release/ktpcore eval samples/   # accuracy per field against <photo>.json labels
+```
+
+```json
+{
+  "fields": {
+    "provinsi": "JAWA BARAT",
+    "kabupaten_kota": "KOTA TASIKMALAYA",
+    "nik": "3278014507920003",
+    "nama": "SITI CONTOH LESTARI",
+    "tempat_lahir": "TASIKMALAYA",
+    "tanggal_lahir": "05-07-1992",
+    "jenis_kelamin": "PEREMPUAN",
+    "kecamatan": "CIHIDEUNG",
+    "...": "..."
+  },
+  "confidence": { "nik": 0.978, "nama": 0.977, "...": 0.0 },
+  "issues": [],
+  "rectified": true,
+  "timing_ms": { "rectify": 55.2, "ocr": 493.7, "total": 564.5 }
+}
+```
+
+`issues` lists failed NIK cross-checks and warnings such as "card is very small in the photo". When it is not empty, ask the user to retake the photo or check the fields by hand.
+
+### Rust
+
+```rust
+let reader = ktpcore::Reader::from_dir("models")?;   // load once; Reader is Send + Sync
+let ktp = reader.read_path("ktp.jpg")?;              // or read_bytes(&jpeg) / read_rgb(img)
+println!("{} {:?}", ktp.fields["nik"], ktp.issues);
+```
 
 ## Pipeline
 
 1. **Rectify** (`rectify`): find the card's four corners and warp it flat to the ID-1 aspect ratio.
-2. **OCR**: a low-resolution card (text under 20 px tall) is cropped around the detected text and upscaled before a second pass. No per-line angle classifier (it rotated the NIK row 180° and swapped 6/9); an upside-down card is retried rotated as a whole. [RapidOCR](https://github.com/RapidAI/RapidOCR), which runs PaddleOCR detection (DBNet) and recognition models in ONNX Runtime (Apache-2.0).
+2. **OCR**: PaddleOCR detection (DBNet) and recognition (SVTR) with the same pre- and post-processing as [RapidOCR](https://github.com/RapidAI/RapidOCR) (Apache-2.0). A low-resolution card (text under 20 px tall) is cropped around the detected text and upscaled before a second pass. No per-line angle classifier (it rotated the NIK row 180° and swapped 6/9); an upside-down card is retried rotated as a whole.
 3. **Fields**: group text boxes into rows, fuzzy-match the printed labels (`NIK`, `Nama`, `Tempat/Tgl Lahir`, …), ignore the photo column, fix common OCR digit confusions (O→0, I→1, B→8, …) and snap enumerations (gender, religion, marital status, blood type) to valid values. A single-letter blood type that the detector misses is read again from a crop next to its label. The photo column is located from the header centre and label column, so it is excluded even when the card could not be rectified. A label too blurred to read is assigned by its fixed position in the label order. Occupation is snapped to the common Dukcapil values only for near-exact misreads.
 4. **NIK cross-checks**: 16 digits; province code exists and matches the card header; the birth-date segment (day + 40 for women) matches the printed date of birth and gender. An unreadable date of birth is filled from the NIK and reported in `issues`.
 5. **Area names**: kecamatan and kel/desa are matched against the official Kepmendagri names (`data/`) of the NIK's kabupaten/kota and the one in the card header; place of birth against kabupaten/kota names. A value is only corrected when it is already close (`MANPANG` → `MAMPANG`). NIK codes reflect where the NIK was first issued and areas get split or renamed (code 21.05.04 is now `SIANTAN SELATAN`, the 2017 card says `SIANTAN`), so printed names are never replaced by what a code means today.
 
-## Usage
+## Python proof of concept
+
+`poc/` is the Python version (RapidOCR on ONNX Runtime + OpenCV) the Rust crate was ported from. It is kept as a reference and to make synthetic test cards:
 
 ```sh
 uv sync
-uv run poc/ktp.py photo.jpg                 # JSON: fields, confidence, issues, timing
+uv run poc/ktp.py photo.jpg                 # same JSON as the CLI
 uv run poc/make_specimen.py                 # synthetic SPECIMEN cards -> out/specimen/
 uv run poc/evaluate.py out/specimen/        # accuracy per field
 ```
@@ -28,17 +78,27 @@ Real KTP photos are personal data. Only use cards whose owners agreed, keep them
 1. Put photos in `samples/` (vary angle, lighting, glare, blur).
 2. `uv run poc/label.py samples/` writes a draft `samples/<name>.json` per photo from the extractor's output.
 3. Open each JSON and **correct every field by hand against the card**. This is the ground truth.
-4. `uv run poc/evaluate.py samples/` prints accuracy per field and the cards flagged by the NIK checks.
+4. `ktpcore eval samples/` (or `uv run poc/evaluate.py samples/`) prints accuracy per field and the cards flagged by the NIK checks.
 
-## Results so far
+## Results
 
-| Set | Cards | Field accuracy | Median time |
+| Set | Cards | Rust | Python PoC |
 |---|---|---|---|
-| Synthetic SPECIMEN (flat + simulated phone photo) | 4 | 68/68 (100%) | ~0.58 s (Apple M2, CPU) |
-| Real cards from published photos | 3 | 48/51 (94%) | ~0.62 s |
-| · flat scan, ~1000 px wide | 1 | 17/17 | ~0.62 s |
-| · hand-held, corners occluded, card ~560 px wide | 1 | 17/17 | ~0.58 s |
-| · hand-held, card only ~280 px wide in a 750 px JPEG | 1 | 14/17 | ~1.0 s |
+| Synthetic SPECIMEN (flat + simulated phone photo) | 4 | 68/68 (100%) | 68/68 (100%) |
+| Real cards from published photos | 3 | 48/51 (94%) | 48/51 (94%) |
+| · flat scan, ~1000 px wide | 1 | 17/17 | 17/17 |
+| · hand-held, corners occluded, card ~560 px wide | 1 | 17/17 | 17/17 |
+| · hand-held, card only ~280 px wide in a 750 px JPEG | 1 | 14/17 | 14/17 |
+
+Speed and size on an Apple M2 laptop (CPU only, model loaded once, median of repeated reads of a ~1000 px card):
+
+| | Rust (`ktpcore`) | Python PoC |
+|---|---|---|
+| Time per card | ~0.37 s | ~0.57 s |
+| Peak memory | ~440 MB | ~790 MB |
+| Install size | 36 MB binary (area data included) + 31 MB models | 232 MB virtualenv + models |
+
+The first card of a new image size costs ~80 ms more: tract compiles the detector for each input shape (cached, up to 8 shapes).
 
 On the 280 px card the letters are about 6 px tall: NIK, dates, RT/RW and enumerations are read, but names and addresses come out garbled. That is the resolution limit of the photo, not something to tune for; an app should ask the user to retake the photo when the card is that small.
 
@@ -47,3 +107,7 @@ Synthetic cards are far easier than real ones (no guilloche background, hologram
 ## Out of scope
 
 Validation against Dukcapil data requires an official partnership. Liveness detection and document-tampering detection are not covered.
+
+## License
+
+ktp-core is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. The area names in `data/` come from [cahyadsn/wilayah](https://github.com/cahyadsn/wilayah) (MIT, see [data/README.md](data/README.md)). The OCR models are not included and have their own license ([MODELS.md](MODELS.md)).

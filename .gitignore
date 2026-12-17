@@ -8,3 +8,6 @@ samples/
 .venv/
 __pycache__/
 out/
+models/
+*.onnx
+target/

@@ -294,6 +294,8 @@ def normalize(fields: dict) -> dict:
     f = dict(fields)
     if "nik" in f:
         f["nik"] = fix_nik(f["nik"])
+    if f.get("kewarganegaraan"):  # a leaked label tail ("N WN") must not hide the value: it is one word
+        f["kewarganegaraan"] = f["kewarganegaraan"].split()[-1]
     for key, choices in ENUMS.items():
         if f.get(key):
             f[key] = snap(f[key], choices)
@@ -484,7 +486,7 @@ def read_ktp(path: str) -> Result:
         zoomed = zoom_small_card(card, boxes)
         if zoomed is not None:
             zboxes = ocr_boxes(engine(), zoomed)
-            if _label_count(zboxes) > _label_count(boxes):
+            if _label_count(zboxes) >= _label_count(boxes):  # text is tiny: prefer the zoomed read on ties
                 card, boxes = zoomed, zboxes
                 r.issues.append("card is very small in the photo: names and addresses may be misread, retake closer")
     t2 = time.perf_counter()
