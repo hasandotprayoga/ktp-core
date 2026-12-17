@@ -1,0 +1,22 @@
+[package]
+name = "ktp-core-ffi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "C ABI for ktp-core (used by the Go package and other languages)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "ktp_core_ffi"
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+ktpcore = { path = ".." }
+mimalloc = { version = "0.1.52", optional = true }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[features]
+default = ["mimalloc"]
+# Rust-side allocations only (musl's malloc is slow for tract); the host program's malloc is untouched.
+mimalloc = ["dep:mimalloc"]

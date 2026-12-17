@@ -1,6 +1,6 @@
 #!/bin/sh
 # Download the pinned PaddleOCR (PP-OCRv6, ONNX by RapidOCR) models and verify SHA-256 checksums.
-# Usage: scripts/download_models.sh [target_dir]
+# Usage: scripts/download_models.sh [target_dir] [models.lock]
 # The models are Apache-2.0 works by the PaddlePaddle authors, converted by RapidOCR; see MODELS.md.
 set -eu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +12,8 @@ sha256_of() {
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-grep -v '^#' "$SCRIPT_DIR/models.lock" | grep -v '^[[:space:]]*$' | while read -r name sha url; do
+LOCK=${2:-"$SCRIPT_DIR/models.lock"}
+grep -v '^#' "$LOCK" | grep -v '^[[:space:]]*$' | while read -r name sha url _license; do
   out="$TARGET_DIR/$name"
   if [ -f "$out" ] && [ "$(sha256_of "$out")" = "$sha" ]; then
     echo "ok       $name"

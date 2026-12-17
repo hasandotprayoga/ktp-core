@@ -1,3 +1,6 @@
+[workspace]
+members = ["ffi"]
+
 [package]
 name = "ktpcore"
 version = "0.1.0"
@@ -9,14 +12,14 @@ repository = "https://github.com/hasandotprayoga/ktp-core"
 readme = "README.md"
 keywords = ["ocr", "ktp", "indonesia", "id-card", "paddleocr"]
 categories = ["computer-vision"]
-exclude = ["tests/", "models/", "*.onnx", ".github/", "poc/", "samples/", "out/", "uv.lock", "pyproject.toml"]
+exclude = ["tests/", "ffi/", "go/", "Makefile", "scripts/assemble_go_dist.sh", "models/", "*.onnx", ".github/", "poc/", "samples/", "out/", "uv.lock", "pyproject.toml"]
 
 [lib]
 name = "ktpcore"
 
 [[bin]]
 name = "ktpcore"
-path = "src/bin/ktpcore.rs"
+path = "src/bin/ktpcore/main.rs"
 
 [dependencies]
 anyhow = "1"
@@ -31,6 +34,13 @@ serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 tract-onnx = "0.23.11"
 tract-linalg = { version = "0.23.11", features = ["multithread-mm"] }
+# Only for `ktpcore serve` (feature "server").
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "multipart", "tokio"], optional = true }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync"], optional = true }
+
+[features]
+# `ktpcore serve`: an HTTP server that keeps the models loaded (axum + tokio).
+server = ["dep:axum", "dep:tokio"]
 
 [profile.release]
 lto = "thin"

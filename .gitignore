@@ -12,3 +12,5 @@ models/
 *.onnx
 target/
 !tests/fixtures/*.jpg
+go/ktpcore/lib/
+dist/

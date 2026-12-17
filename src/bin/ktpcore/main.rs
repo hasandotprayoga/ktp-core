@@ -1,5 +1,9 @@
 //! `ktpcore [--models DIR] photo.jpg...` prints one JSON object per image.
 //! `ktpcore eval [--models DIR] FOLDER` compares against `<image>.json` labels and prints accuracy per field.
+//! `ktpcore serve [--addr HOST:PORT]` runs an HTTP server (feature "server").
+
+#[cfg(feature = "server")]
+mod serve;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -26,20 +30,56 @@ const FIELDS: &[&str] = &[
     "kabupaten_kota",
 ];
 
+const USAGE: &str = "usage: ktpcore [--models DIR] IMAGE...         JSON per image on stdout
+       ktpcore [--models DIR] eval FOLDER     accuracy against <image>.json labels
+       ktpcore [--models DIR] boxes IMAGE...  raw OCR lines of the rectified card
+       ktpcore [--models DIR] serve [--addr HOST:PORT] [--max-upload-bytes N] [--concurrency N]
+                                              HTTP server (POST /ktp/read, GET /health)
+models: sh scripts/download_models.sh (default dir ./models, or $KTPCORE_MODEL_DIR)
+serve env: KTPCORE_ADDR (127.0.0.1:8080), KTPCORE_MAX_UPLOAD_BYTES (10485760), KTPCORE_CONCURRENCY";
+
+/// Remove `--name VALUE` from `args`; else the environment variable; else `None`.
+fn take_opt(args: &mut Vec<String>, name: &str, env: &str) -> Result<Option<String>, String> {
+    if let Some(i) = args.iter().position(|a| a == name) {
+        if i + 1 >= args.len() {
+            return Err(format!("{name} needs a value"));
+        }
+        let v = args.remove(i + 1);
+        args.remove(i);
+        return Ok(Some(v));
+    }
+    Ok(std::env::var(env).ok().filter(|v| !v.is_empty()))
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut models = std::env::var("KTPCORE_MODEL_DIR").unwrap_or_else(|_| "models".into());
-    if let Some(i) = args.iter().position(|a| a == "--models") {
-        if i + 1 >= args.len() {
-            eprintln!("--models needs a directory");
+    let models = match take_opt(&mut args, "--models", "KTPCORE_MODEL_DIR") {
+        Ok(m) => m.unwrap_or_else(|| "models".into()),
+        Err(e) => {
+            eprintln!("{e}");
             return ExitCode::from(2);
         }
-        models = args.remove(i + 1);
-        args.remove(i);
-    }
+    };
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    #[cfg(feature = "server")]
+    let serve_opts = if args[0] == "serve" {
+        match serve_options(&mut args) {
+            Ok(o) => Some(o),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(feature = "server"))]
+    if args[0] == "serve" {
         eprintln!(
-            "usage: ktpcore [--models DIR] IMAGE...\n       ktpcore eval [--models DIR] FOLDER\nmodels: scripts/download_models.sh (default dir ./models or $KTPCORE_MODEL_DIR)"
+            "this build has no server: install with `cargo install ktpcore --features server`"
         );
         return ExitCode::from(2);
     }
@@ -50,6 +90,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    #[cfg(feature = "server")]
+    if let Some(opts) = serve_opts {
+        return serve::run(reader, opts);
+    }
     if args[0] == "boxes" {
         // Raw OCR lines of the (rectified) card, for debugging.
         for p in &args[1..] {
@@ -185,4 +229,34 @@ fn eval(reader: &Reader, dir: &Path) -> ExitCode {
     let med = times.get(times.len() / 2).copied().unwrap_or(0.0);
     println!("cards flagged with issues: {flagged}/{n} · median time {med:.0} ms");
     ExitCode::SUCCESS
+}
+
+#[cfg(feature = "server")]
+fn serve_options(args: &mut Vec<String>) -> Result<serve::Options, String> {
+    let addr = take_opt(args, "--addr", "KTPCORE_ADDR")?.unwrap_or_else(|| "127.0.0.1:8080".into());
+    let max = take_opt(args, "--max-upload-bytes", "KTPCORE_MAX_UPLOAD_BYTES")?;
+    let conc = take_opt(args, "--concurrency", "KTPCORE_CONCURRENCY")?;
+    if args.len() > 1 {
+        return Err(format!("unexpected argument: {}", args[1]));
+    }
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    Ok(serve::Options {
+        addr: addr
+            .parse()
+            .map_err(|_| format!("bad address: {addr} (want HOST:PORT)"))?,
+        max_upload_bytes: match max {
+            Some(v) => v
+                .parse()
+                .map_err(|_| format!("bad --max-upload-bytes: {v}"))?,
+            None => 10 * 1024 * 1024,
+        },
+        concurrency: match conc {
+            Some(v) => v
+                .parse::<usize>()
+                .map_err(|_| format!("bad --concurrency: {v}"))?
+                .max(1),
+            // Each read already keeps several cores busy.
+            None => (cpus / 4).max(1),
+        },
+    })
 }

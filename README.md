@@ -16,10 +16,18 @@ sh scripts/download_models.sh            # into ./models, SHA-256 checked agains
 
 ## 2. Use it
 
+| Use it from | How |
+|---|---|
+| **Any language, web apps** | `ktpcore serve`: HTTP server, models loaded once ([below](#http-server-ktpcore-serve)) |
+| **Go** | package [`go/ktpcore`](go/ktpcore), in-process through the C library |
+| **C, Python, and anything with a C FFI** | [`ffi/`](ffi): static/shared library + [`ktp_core.h`](ffi/include/ktp_core.h) |
+| **Rust** | the `ktpcore` crate |
+| **Shell, scripts** | the `ktpcore` command (JSON on stdout) |
+
 ### Command line
 
 ```sh
-cargo build --release
+cargo build --release --features server
 ./target/release/ktpcore photo.jpg       # JSON on stdout; --models DIR or KTPCORE_MODEL_DIR (default ./models)
 ./target/release/ktpcore eval samples/   # accuracy per field against <photo>.json labels
 ```
@@ -45,6 +53,41 @@ cargo build --release
 ```
 
 `issues` lists failed NIK cross-checks and warnings such as "card is very small in the photo". When it is not empty, ask the user to retake the photo or check the fields by hand.
+
+Any program can run the command and parse its JSON (`subprocess` in Python, `child_process` in Node, `os/exec` in Go, `shell_exec` in PHP). Each run loads the models again (~0.5-1 s), so for many photos use the server or a library binding.
+
+### HTTP server (`ktpcore serve`)
+
+```sh
+./target/release/ktpcore serve                                     # http://127.0.0.1:8080 (--addr 0.0.0.0:8080 to expose it)
+curl -F file=@ktp.jpg http://127.0.0.1:8080/ktp/read               # multipart field `file`...
+curl --data-binary @ktp.jpg http://127.0.0.1:8080/ktp/read         # ...or the image as the body
+```
+
+| Endpoint | Returns |
+|---|---|
+| `GET /health` | version, models, limits |
+| `POST /ktp/read` | the same JSON as the command |
+
+Errors are `{"error": {"code", "message"}}`: `INVALID_IMAGE` / `INVALID_REQUEST` (400), `FILE_TOO_LARGE` (413), `MODEL_ERROR` (500). Options: `--addr` / `KTPCORE_ADDR`, `--max-upload-bytes` / `KTPCORE_MAX_UPLOAD_BYTES` (10 MB), `--concurrency` / `KTPCORE_CONCURRENCY` (reads at once, default CPUs/4: each read already uses several cores; on an Apple M2 that serves ~3 cards per second). Photos stay in memory; the log has method, path, status and latency only. The server is behind the `server` feature so that library users do not compile tokio: `cargo install ktpcore --features server`.
+
+### Go
+
+```go
+r, err := ktpcore.New(ktpcore.Config{ModelDir: "./models"}) // load once, share it
+defer r.Close()
+ktp, err := r.Read(photo)                                   // ktp.Fields.NIK, ktp.Fields.Nama, ktp.Issues
+```
+
+In-process through the C library, no separate service. See [`go/ktpcore`](go/ktpcore). Inside this repository: `make models go-test`. A prebuilt module (no Rust needed) is built by `.github/workflows/release.yml` for Linux (glibc and musl, amd64 and arm64) and macOS.
+
+### C, Python and other languages (C API)
+
+```sh
+cargo build --release -p ktp-core-ffi      # target/release/libktp_core_ffi.{a,so,dylib}
+```
+
+[`ktp_core.h`](ffi/include/ktp_core.h) has four calls: `ktpcore_reader_new(model_dir)`, `ktpcore_read(reader, bytes, len, &json)`, `ktpcore_string_free`, `ktpcore_reader_free`. Results are the same JSON as the command. Examples: [C](ffi/examples/read.c) and [Python with ctypes](ffi/examples/read.py) (standard library only). The reader is safe to use from many threads.
 
 ### Rust
 
@@ -75,10 +118,11 @@ What happens to the result is up to your application: ask for consent, keep only
 ## Tests
 
 ```sh
-cargo test --release      # unit tests; plus the end-to-end SPECIMEN test when ./models exists
+cargo test --release --workspace --features server   # unit tests; plus the end-to-end SPECIMEN test when ./models exists
+make go-test                                          # Go package, with the race detector
 ```
 
-CI downloads the models and runs everything on Linux and macOS, with `cargo fmt` and `clippy -D warnings`.
+CI downloads the models and runs everything on Linux and macOS: Rust tests, the HTTP server, the Go package, the C and Python examples, `cargo fmt` and `clippy -D warnings`.
 
 ## Python proof of concept
 
