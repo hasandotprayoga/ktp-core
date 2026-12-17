@@ -317,6 +317,54 @@ def normalize(fields: dict) -> dict:
     return f
 
 
+# ---------------------------------------------------------------- area names (Kepmendagri codes)
+
+_WILAYAH: dict | None = None
+
+
+def wilayah() -> dict:
+    global _WILAYAH
+    if _WILAYAH is None:
+        import gzip
+        import json
+        from pathlib import Path
+        path = Path(__file__).resolve().parent.parent / "data" / "wilayah.json.gz"
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            _WILAYAH = json.load(fh)
+    return _WILAYAH
+
+
+def _kab_core(name: str) -> str:
+    return re.sub(r"^(KABUPATEN|KAB\.?|KOTA ADMINISTRASI|KOTA ADM\.?|KOTA)\s+", "", name.upper()).strip()
+
+
+def fix_area_names(f: dict) -> None:
+    """Correct OCR misspellings of kecamatan and kel/desa against the official names.
+
+    NIK digits 1-4 give the kabupaten/kota and 5-6 the kecamatan where the NIK was first issued. People move and
+    areas get split or renamed, so the printed name is only snapped when it is already close (OCR misreads),
+    never replaced by whatever the code says today."""
+    w = wilayah()
+    nik = f.get("nik") or ""
+    kabs = {nik[:4]} if len(nik) == 16 and nik[:4] in w["kabupaten"] else set()
+    if f.get("kabupaten_kota"):  # the header names the current kabupaten/kota, which may differ from the NIK
+        head = _norm(_kab_core(f["kabupaten_kota"]))
+        kabs |= {c for c, n in w["kabupaten"].items()
+                 if c[:2] == nik[:2] and difflib.SequenceMatcher(None, _norm(_kab_core(n)), head).ratio() >= 0.85}
+    if not kabs:
+        return
+    kecs = {c: n for c, n in w["kecamatan"].items() if c[:4] in kabs}
+    if f.get("kecamatan"):
+        f["kecamatan"] = snap(f["kecamatan"], sorted(set(kecs.values())), 0.8)
+    if f.get("tempat_lahir"):  # usually a city/regency name; villages are left as printed
+        cities = {_kab_core(n) for n in w["kabupaten"].values()} | {"JAKARTA"}
+        f["tempat_lahir"] = snap(f["tempat_lahir"], sorted(cities), 0.85)
+    if f.get("kel_desa"):
+        codes = [c for c, n in kecs.items() if n == f.get("kecamatan")] or list(kecs)
+        names = sorted({k for c in codes for k in w["kelurahan"].get(c, [])})
+        f["kel_desa"] = snap(f["kel_desa"], names, 0.8)
+
+
 # ---------------------------------------------------------------- NIK checks
 
 def fill_from_nik(f: dict) -> list[str]:
@@ -455,6 +503,7 @@ def read_ktp(path: str) -> Result:
     r.confidence = {k: round(v, 3) for k, v in conf.items()}
     r.issues += check_nik(r.fields, header)
     r.issues += fill_from_nik(r.fields)
+    fix_area_names(r.fields)
     missing = [k for k in ("nik", "nama", "ttl", "jenis_kelamin", "alamat") if not r.fields.get(k)]
     r.issues += [f"field not found: {k}" for k in missing]
     r.timing_ms = {"rectify": round((t1 - t0) * 1e3, 1), "ocr": round((t2 - t1) * 1e3, 1),
