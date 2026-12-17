@@ -8,7 +8,7 @@ samples/
 .venv/
 __pycache__/
 out/
-models/
+/models/
 *.onnx
 target/
 !tests/fixtures/*.jpg
