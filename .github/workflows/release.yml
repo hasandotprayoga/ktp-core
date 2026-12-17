@@ -36,7 +36,7 @@ jobs:
             ~/.cargo/registry
             target
           key: release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo zigbuild --release --locked -p ktp-core-ffi --target ${{ matrix.zig }}
+      - run: cargo zigbuild --release --locked -p ktp-core-ffi --features mimalloc --target ${{ matrix.zig }}
       # Do not strip: stripping static archives broke linking on macOS.
       - run: mkdir -p libs/${{ matrix.platform }} && cp target/${{ matrix.target }}/release/libktp_core_ffi.a libs/${{ matrix.platform }}/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -66,7 +66,7 @@ jobs:
             ~/.cargo/registry
             target
           key: release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo build --release --locked -p ktp-core-ffi --target ${{ matrix.target }}
+      - run: cargo build --release --locked -p ktp-core-ffi --features mimalloc --target ${{ matrix.target }}
       - run: mkdir -p libs/${{ matrix.platform }} && cp target/${{ matrix.target }}/release/libktp_core_ffi.a libs/${{ matrix.platform }}/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

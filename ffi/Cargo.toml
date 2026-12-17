@@ -17,6 +17,9 @@ mimalloc = { version = "0.1.52", optional = true }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [features]
-default = ["mimalloc"]
+default = []
 # Rust-side allocations only (musl's malloc is slow for tract); the host program's malloc is untouched.
+# Turn it on for static linking (the Go package does). Leave it off for a shared library that is
+# loaded with dlopen (Python ctypes and similar): on glibc, mimalloc's static TLS can make dlopen fail
+# with "cannot allocate memory in static TLS block".
 mimalloc = ["dep:mimalloc"]

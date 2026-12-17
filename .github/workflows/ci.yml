@@ -59,6 +59,8 @@ jobs:
         run: make go-test
       - name: C and Python examples (ffi/examples)
         run: |
+          # The shared library is built without mimalloc so dlopen (Python ctypes) works on glibc.
+          cargo build --release -p ktp-core-ffi
           case "$(uname)" in Linux) ext=so; extra="-lm -ldl -lpthread" ;; *) ext=dylib; extra="" ;; esac
           cc ffi/examples/read.c -Iffi/include -Ltarget/release -lktp_core_ffi $extra -o /tmp/read
           LD_LIBRARY_PATH=target/release DYLD_LIBRARY_PATH=target/release /tmp/read models tests/fixtures/specimen2-flat.jpg | grep -q BUDI

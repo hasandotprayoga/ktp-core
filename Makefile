@@ -12,7 +12,7 @@ models:
 	sh scripts/download_models.sh
 
 go-lib:
-	cargo build --release -p ktp-core-ffi
+	cargo build --release -p ktp-core-ffi --features mimalloc
 	mkdir -p $(LIBDIR)
 	cp target/release/libktp_core_ffi.a $(LIBDIR)/
 	@echo "built $(LIBDIR)/libktp_core_ffi.a"
