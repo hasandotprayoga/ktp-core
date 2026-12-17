@@ -7,8 +7,8 @@ Self-hosted extraction of Indonesian KTP (e-KTP) data from a photo: NIK, name, p
 ## Pipeline
 
 1. **Rectify** (`rectify`): find the card's four corners and warp it flat to the ID-1 aspect ratio.
-2. **OCR**: [RapidOCR](https://github.com/RapidAI/RapidOCR), which runs PaddleOCR detection (DBNet) and recognition models in ONNX Runtime (Apache-2.0).
-3. **Fields**: group text boxes into rows, fuzzy-match the printed labels (`NIK`, `Nama`, `Tempat/Tgl Lahir`, …), ignore the photo column, fix common OCR digit confusions (O→0, I→1, B→8, …) and snap enumerations (gender, religion, marital status, blood type) to valid values. A single-letter blood type that the detector misses is read again from a crop next to its label.
+2. **OCR**: no per-line angle classifier (it rotated the NIK row 180° and swapped 6/9); an upside-down card is retried rotated as a whole. [RapidOCR](https://github.com/RapidAI/RapidOCR), which runs PaddleOCR detection (DBNet) and recognition models in ONNX Runtime (Apache-2.0).
+3. **Fields**: group text boxes into rows, fuzzy-match the printed labels (`NIK`, `Nama`, `Tempat/Tgl Lahir`, …), ignore the photo column, fix common OCR digit confusions (O→0, I→1, B→8, …) and snap enumerations (gender, religion, marital status, blood type) to valid values. A single-letter blood type that the detector misses is read again from a crop next to its label. The photo column is located from the header centre and label column, so it is excluded even when the card could not be rectified.
 4. **NIK cross-checks**: 16 digits; province code exists and matches the card header; the birth-date segment (day + 40 for women) matches the printed date of birth and gender.
 
 ## Usage
@@ -34,8 +34,9 @@ Real KTP photos are personal data. Only use cards whose owners agreed, keep them
 | Set | Cards | Field accuracy | Median time |
 |---|---|---|---|
 | Synthetic SPECIMEN (flat + simulated phone photo) | 4 | 68/68 (100%) | ~0.58 s (Apple M2, CPU) |
+| Real card, hand-held photo with occluded corners (published news photo) | 1 | 17/17 (100%) | ~0.67 s |
 
-Synthetic cards are far easier than real ones (no guilloche background, hologram, glare or wear). Real-card numbers come next.
+Synthetic cards are far easier than real ones (no guilloche background, hologram, glare or wear). One real card says little: more real cards are needed before these numbers mean anything.
 
 ## Out of scope
 

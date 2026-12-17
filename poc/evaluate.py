@@ -18,7 +18,7 @@ FIELDS = ["nik", "nama", "tempat_lahir", "tanggal_lahir", "jenis_kelamin", "gol_
 
 
 def canon(v) -> str:
-    return re.sub(r"[^A-Z0-9/-]", "", str(v or "").upper())
+    return re.sub(r"[^A-Z0-9/+-]", "", str(v or "").upper())
 
 
 def main(folder: str) -> None:

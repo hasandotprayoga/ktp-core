@@ -33,7 +33,7 @@ LABELS = {
 
 ENUMS = {
     "jenis_kelamin": ["LAKI-LAKI", "PEREMPUAN"],
-    "gol_darah": ["A", "B", "AB", "O", "-"],
+    "gol_darah": ["A", "B", "AB", "O", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "-"],
     "agama": ["ISLAM", "KRISTEN", "KATOLIK", "KATHOLIK", "HINDU", "BUDDHA", "BUDHA", "KONGHUCU",
               "KEPERCAYAAN TERHADAP TUHAN YME"],
     "status_perkawinan": ["BELUM KAWIN", "KAWIN", "CERAI HIDUP", "CERAI MATI"],
@@ -126,7 +126,7 @@ class Box:
 
 
 def ocr_boxes(engine: RapidOCR, img: np.ndarray) -> list[Box]:
-    out = engine(img, use_det=True, use_cls=True, use_rec=True)
+    out = engine(img, use_det=True, use_cls=False, use_rec=True)  # per-line angle cls flips the NIK row 180°
     boxes = []
     if out.boxes is None:
         return boxes
@@ -134,6 +134,22 @@ def ocr_boxes(engine: RapidOCR, img: np.ndarray) -> list[Box]:
         p = np.asarray(poly)
         boxes.append(Box(text.strip(), float(score), p[:, 0].min(), p[:, 1].min(), p[:, 0].max(), p[:, 1].max()))
     return boxes
+
+
+def _label_count(boxes: list[Box]) -> int:
+    return sum(_label_match(b.text)[0] is not None for b in boxes)
+
+
+def photo_column_x(boxes: list[Box], width: float) -> float:
+    """x where the photo column starts. The header is centred on the card and labels start near its left edge,
+    so the column (at ~72% of the card) can be found even when the card was not rectified."""
+    header = [b for b in boxes if re.match(r"(?i)^(PROVINSI|KABUPATEN|KOTA)", b.text)]
+    labels = [b for b in boxes if _label_match(b.text)[0] is not None]
+    if not header or not labels:
+        return 0.70 * width
+    centre = sum((b.x0 + b.x1) / 2 for b in header) / len(header)
+    left = min(b.x0 for b in labels)
+    return left + 1.45 * (centre - left)
 
 
 def group_rows(boxes: list[Box]) -> list[list[Box]]:
@@ -185,14 +201,16 @@ def fix_nik(raw: str) -> str:
     return re.sub(r"\D", "", raw.replace(" ", "").translate(DIGIT_FIX))
 
 
-def extract_fields(rows: list[list[Box]], width: float) -> tuple[dict, dict, dict]:
+def extract_fields(rows: list[list[Box]], photo_x: float) -> tuple[dict, dict, dict]:
     fields: dict[str, str] = {}
     conf: dict[str, float] = {}
     header: dict[str, str] = {}
     pending: str | None = None  # label found with no value on the same row (value wrapped to next row)
     for row in rows:
-        # Ignore the right column (photo, place/date of issue): starts past ~70% of the card width.
-        left = [b for b in row if b.x0 < 0.70 * width] or row
+        # Ignore the right column (photo, place/date of issue).
+        left = [b for b in row if b.x0 < photo_x]
+        if not left:
+            continue
         text = " ".join(b.text for b in left)
         score = min(b.score for b in left)
         up = text.upper()
@@ -232,8 +250,6 @@ def normalize(fields: dict) -> dict:
     for key, choices in ENUMS.items():
         if f.get(key):
             f[key] = snap(f[key], choices)
-    if f.get("agama") in ("KATHOLIK",):
-        f["agama"] = "KATOLIK"
     if f.get("rt_rw"):
         d = re.sub(r"\D", "", f["rt_rw"].translate(DIGIT_FIX))
         f["rt_rw"] = f"{d[:3]}/{d[3:6]}" if len(d) >= 6 else f["rt_rw"]
@@ -243,6 +259,9 @@ def normalize(fields: dict) -> dict:
             dd, mm, yyyy = (fix_nik(x) for x in m.group(2, 3, 4))
             f["tempat_lahir"] = m.group(1).strip(" ,.").upper()
             f["tanggal_lahir"] = f"{dd}-{mm}-{yyyy}"
+    if f.get("berlaku_hingga"):  # only a date or SEUMUR HIDUP is valid; drops stray signature strokes
+        m = re.search(r"(\S{2})-(\S{2})-(\S{4})", f["berlaku_hingga"])
+        f["berlaku_hingga"] = "-".join(fix_nik(x) for x in m.groups()) if m else snap(f["berlaku_hingga"], ["SEUMUR HIDUP"], 0.5)
     for k in ("nama", "alamat", "kel_desa", "kecamatan", "pekerjaan", "berlaku_hingga"):
         if f.get(k):
             f[k] = re.sub(r"\s+", " ", f[k]).upper().strip()
@@ -293,8 +312,8 @@ def read_blood_type(card: np.ndarray, boxes: list[Box]) -> str | None:
         if crop.size == 0:
             return None
         out = engine()(crop, use_det=False, use_cls=False, use_rec=True)
-        txt = re.sub(r"[^A-Z0-9\-]", "", "".join(out.txts or ()).upper()).replace("0", "O")
-        if txt in ("A", "B", "AB", "O", "-"):
+        txt = re.sub(r"[^A-Z0-9+\-]", "", "".join(out.txts or ()).upper()).replace("0", "O")
+        if txt in ENUMS["gol_darah"]:
             return txt
     return None
 
@@ -320,8 +339,13 @@ def read_ktp(path: str) -> Result:
     card, r.rectified = rectify(img)
     t1 = time.perf_counter()
     boxes = ocr_boxes(engine(), card)
+    if _label_count(boxes) < 3:  # upside-down photo: rotate the whole card and try again
+        flipped = cv2.rotate(card, cv2.ROTATE_180)
+        boxes2 = ocr_boxes(engine(), flipped)
+        if _label_count(boxes2) > _label_count(boxes):
+            card, boxes = flipped, boxes2
     t2 = time.perf_counter()
-    raw, conf, header = extract_fields(group_rows(boxes), card.shape[1])
+    raw, conf, header = extract_fields(group_rows(boxes), photo_column_x(boxes, card.shape[1]))
     if not raw.get("gol_darah") or raw["gol_darah"] in ("-", ":"):
         raw["gol_darah"] = read_blood_type(card, boxes) or raw.get("gol_darah") or "-"
     r.fields = {**header, **normalize(raw)}
